@@ -36,16 +36,36 @@ jobs:
           ls "$ANDROID_HOME/platforms"
           test -d "$ANDROID_HOME/platforms/android-35"
 
-      - name: Extract Android project
+      - name: Extract and locate Android project
         run: |
-          mkdir -p android-project
-          unzip -q seven_football_android_project.zip -d android-project
-          test -f android-project/settings.gradle
-          test -f android-project/app/build.gradle
+          python3 - <<'PY'
+          import os, zipfile
+          archive = "seven_football_android_project.zip"
+          print("Archive exists:", os.path.isfile(archive))
+          print("Archive size:", os.path.getsize(archive) if os.path.isfile(archive) else "missing")
+          with zipfile.ZipFile(archive) as z:
+              names = z.namelist()
+              print("Archive entries:")
+              for name in names:
+                  print(" -", name)
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit("Corrupt ZIP member: " + bad)
+              z.extractall("android-project")
+          candidates = []
+          for root, dirs, files in os.walk("android-project"):
+              if "settings.gradle" in files and os.path.isfile(os.path.join(root, "app", "build.gradle")):
+                  candidates.append(root)
+          if not candidates:
+              raise SystemExit("Could not find settings.gradle and app/build.gradle together after extraction")
+          project = candidates[0]
+          print("Android project root:", project)
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write("ANDROID_PROJECT_DIR=" + project + "\\n")
+          PY
 
       - name: Build Debug and Release APKs
-        working-directory: android-project
-        run: gradle assembleDebug assembleRelease --stacktrace
+        run: gradle -p "$ANDROID_PROJECT_DIR" assembleDebug assembleRelease --stacktrace
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
